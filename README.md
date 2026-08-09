@@ -1,597 +1,477 @@
 # FundsRoom — Mini ERP + CRM Operations Portal
 
-FundsRoom is a small internal operations tool for a wholesale/distribution
-business. The idea behind it: a single business owner or ops team is usually
-juggling three things at once — who their customers are and when to follow
-up with them, what's actually sitting in the warehouse, and what's gone out
-the door on a challan (delivery note) versus what's still just a draft. Most
-small distributors do this across a notebook, a WhatsApp group and an Excel
-sheet. FundsRoom puts all three in one place, with the roles that actually
-exist on a small ops team (admin, sales, warehouse, accounts) each seeing
-only what's relevant to them.
+Full Stack Developer Case Study Submission
 
-This is a self-contained full-stack project: React/TypeScript on the
-frontend, Node/Express/TypeScript on the backend, PostgreSQL via Prisma for
-storage. No Tailwind, no component library — the UI is plain CSS built
-around a small set of design tokens.
+FundsRoom is a small internal operations tool for a wholesale/distribution
+business — customers (CRM), stock (inventory) and sales challans in one
+place, with role-based access for Admin, Sales, Warehouse and Accounts.
+
+Built with React/TypeScript on the frontend, Node/Express/TypeScript on
+the backend, and PostgreSQL via Prisma for storage.
 
 ---
 
-## Table of contents
+## Live Links
 
-1. [Features](#features)
-2. [Tech stack](#tech-stack)
-3. [Architecture](#architecture)
-4. [Folder structure](#folder-structure)
-5. [Database design](#database-design)
-6. [Authentication & RBAC](#authentication--rbac)
-7. [Challan confirmation & stock transaction logic](#challan-confirmation--stock-transaction-logic)
-8. [Product snapshot design](#product-snapshot-design)
-9. [API overview](#api-overview)
-10. [Prerequisites](#prerequisites)
-11. [Environment variables](#environment-variables)
-12. [Local installation](#local-installation)
-13. [Database migrations & seed data](#database-migrations--seed-data)
-14. [Running the app](#running-the-app)
-15. [Test credentials](#test-credentials)
-16. [Deployment (Neon + Render + Vercel)](#deployment-neon--render--vercel)
-17. [Postman collection](#postman-collection)
-18. [Assumptions & design decisions](#assumptions--design-decisions)
-19. [Known limitations](#known-limitations)
-20. [Possible future improvements](#possible-future-improvements)
+- Live Frontend: https://funds-room-frontend1.vercel.app/
+- Live Backend API: https://fundsroom-backend1.onrender.com
+- GitHub Repo: https://github.com/Anugill05/FundsRoom-Assignment
+- Postman Collection: `postman/` folder in this repo
+
+Note: the backend runs on Render's free tier, so it spins down when idle.
+The first request after inactivity can take 30–50 seconds to respond.
+
+## Test Credentials
+
+Password is the same for all seeded accounts: `Passw0rd!123`
+
+- Admin — admin@fundsroom.com
+- Sales — sales@fundsroom.com
+- Warehouse — warehouse@fundsroom.com
+- Accounts — accounts@fundsroom.com
+
+The login page also has one-click "fill demo credentials" buttons for
+each role.
 
 ---
 
 ## Features
 
 **CRM**
-- Customer records with business name, mobile, email, GST number, type
-  (Retail / Wholesale / Distributor), status (Lead / Active / Inactive),
-  address, follow-up date and notes.
-- Search, filter (status/type) and pagination on the customer list.
-- Customer detail page with tabs for Overview, Follow-up history and the
-  customer's Challans — this is the "CRM record" view.
-- Follow-up notes with a timeline, plus a dedicated Follow-ups page showing
-  everyone due for contact in the next 7 days.
+Customer records (name, mobile, email, GST, type, status, address,
+follow-up date, notes), search/filter/pagination, a customer detail page
+with follow-up history and challans, and a follow-ups page showing
+everyone due for contact in the next 7 days.
 
 **Inventory**
-- Products with SKU, category, unit price, current stock, minimum-stock
-  threshold and a warehouse/location field.
-- Manual stock IN/OUT adjustments, each one recorded as a `StockMovement`
-  with a reason, the acting user, and a timestamp.
-- Low-stock badge/filter driven off `stock <= minStock`, not a hardcoded
-  number.
-- Full stock movement ledger with filtering by product, type and date
-  range.
+Products with SKU, category, price, stock and minimum-stock threshold.
+Manual stock IN/OUT adjustments, each logged as a StockMovement with
+reason, user and timestamp. Low-stock badge/filter based on
+`stock <= minStock`. Full movement ledger with filters.
 
-**Sales challans**
-- Pick a customer, add any number of products with quantities, and the
-  system generates a unique challan number (`CH-<year>-<sequence>`).
-- Draft → Confirm → Cancel lifecycle. Confirming is the one operation that
-  touches stock, and it's fully transactional (see below).
-- Historical challans keep the product name/SKU/price exactly as they were
-  at the time, even if the product is renamed or repriced later.
+**Sales Challans**
+Pick a customer, add products and quantities, auto-generate a challan
+number. Draft → Confirm → Cancel lifecycle. Confirming is the only step
+that touches stock, and it's fully transactional. Historical challans
+keep the product name/SKU/price as they were at the time of sale, even
+if the product changes later.
 
 **Dashboard**
-- Real numbers from the database: total/active customers, product count,
-  total stock value, low-stock count, draft/confirmed challan counts,
-  today's confirmed sales, recent challans, recent stock movements and
-  upcoming follow-ups.
+Real numbers from the database — customers, products, stock value,
+low-stock count, challan counts, today's sales, recent activity, and
+upcoming follow-ups.
 
 **Notifications**
-- Database-backed notifications for low stock, challan confirmation and
-  challan cancellation, fanned out to the roles that care (see
-  [Authentication & RBAC](#authentication--rbac)).
-- Unread count badge on the bell icon, polled every 30 seconds, with a
-  dropdown preview and a full notifications page. Mark-one/mark-all-read.
+Role-targeted notifications for low stock and challan events, unread
+badge polled every 30 seconds, mark-one/mark-all-read.
 
-**Security & platform**
-- JWT auth, bcrypt password hashing, role-based authorization enforced in
-  Express middleware (not just hidden buttons on the frontend).
-- Helmet, CORS restricted to a configured origin, rate limiting on login
-  and on the API in general.
-- Zod validation on every write endpoint, centralized error handling with
-  consistent JSON responses and no leaked stack traces in production.
+**Security**
+JWT auth, bcrypt password hashing, role checks enforced in Express
+middleware (not just hidden on the frontend), Helmet, CORS, rate
+limiting, Zod validation on every write endpoint, centralized error
+handling.
 
 ---
 
-## Tech stack
+## Tech Stack
 
-| Layer | Choice |
-|---|---|
-| Frontend | React 18, TypeScript, Vite, React Router 7, plain CSS (custom design tokens) |
-| Backend | Node.js, TypeScript, Express |
-| Database | PostgreSQL, accessed through Prisma ORM |
-| Auth | JWT (jsonwebtoken) + bcryptjs |
-| Validation | Zod |
-| Security middleware | Helmet, cors, express-rate-limit |
-| Dev database | Docker Compose (local Postgres container) — optional, see below |
+Frontend: React 18, TypeScript, Vite, React Router 7, plain CSS (no
+framework or component library).
+
+Backend: Node.js, TypeScript, Express.
+
+Database: PostgreSQL via Prisma ORM.
+
+Auth: JWT (jsonwebtoken) + bcryptjs.
+
+Validation: Zod.
+
+Security: Helmet, cors, express-rate-limit.
+
+Deployment: Vercel (frontend), Render (backend), Neon (database).
+
+---
 
 ## Architecture
 
-```
-                     ┌─────────────────────┐
-                     │   React (Vite) SPA  │
-                     │  services/ (fetch)   │
-                     └──────────┬───────────┘
-                                │ REST (JSON, Bearer JWT)
-                     ┌──────────▼───────────┐
-                     │   Express API        │
-                     │  routes → middleware │
-                     │  (auth, validate)    │
-                     │  → controllers       │
-                     │  → services          │
-                     └──────────┬───────────┘
-                                │ Prisma Client
-                     ┌──────────▼───────────┐
-                     │     PostgreSQL        │
-                     └───────────────────────┘
-```
+React SPA → REST API (JSON, Bearer JWT) → Express → PostgreSQL (via
+Prisma).
 
-The backend follows a fairly standard layered structure:
+Backend layers:
+- `routes/` wire up method + path + middleware (auth → role check →
+  validation → controller).
+- `controllers/` are thin — pull data off `req`, call a service, shape
+  the response. No business logic here.
+- `services/` hold the actual business logic and all Prisma calls. This
+  is where the challan confirmation transaction, stock logic and
+  notification fan-out live.
+- `validators/` are Zod schemas, one per resource.
+- `middleware/` has the JWT guard, role guard, validation wrapper, rate
+  limiters and the centralized error handler.
 
-- **routes/** wire up HTTP method + path + middleware chain (auth →
-  role check → validation → controller).
-- **controllers/** are thin — they pull data off `req`, call a service,
-  and shape the HTTP response. No business logic lives here.
-- **services/** hold the actual business logic and all Prisma calls.
-  This is where the challan confirmation transaction, stock adjustment
-  logic and notification fan-out live.
-- **validators/** are Zod schemas, one per resource.
-- **middleware/** has the JWT auth guard, the role guard, the Zod
-  validation wrapper, the rate limiters and the centralized error
-  handler.
+Frontend mirrors this with a `services/` API layer (one file per
+resource through a single `apiClient.ts` fetch wrapper), React Context
+for auth and toasts, and a `pages/` directory with one component per
+route.
 
-The frontend mirrors this with a `services/` API layer (one file per
-resource, all going through a single `apiClient.ts` fetch wrapper),
-React Context for auth and toasts, and a `pages/` directory with one
-component per route.
-
-## Folder structure
+## Folder Structure
 
 ```
 .
 ├── backend/
-│   ├── prisma/
-│   │   ├── schema.prisma        # data model
-│   │   ├── migrations/
-│   │   └── seed.ts              # seed script
+│   ├── prisma/            # schema, migrations, seed script
 │   ├── src/
-│   │   ├── config/              # env loading, Prisma client singleton
-│   │   ├── middleware/          # auth, rbac, validation, rate limit, errors
+│   │   ├── config/         # env loading, Prisma client
+│   │   ├── middleware/     # auth, rbac, validation, rate limit, errors
 │   │   ├── routes/
 │   │   ├── controllers/
-│   │   ├── services/            # business logic + all DB access
-│   │   ├── validators/          # Zod schemas
-│   │   ├── utils/               # ApiError, jwt, password, challan numbers
-│   │   ├── app.ts               # express app assembly
-│   │   └── server.ts            # entrypoint
-│   ├── docker-compose.dev.yml   # optional local Postgres for development
-│   ├── .env.example
-│   └── package.json
+│   │   ├── services/       # business logic + DB access
+│   │   ├── validators/     # Zod schemas
+│   │   ├── utils/
+│   │   ├── app.ts
+│   │   └── server.ts
+│   ├── docker-compose.dev.yml
+│   └── .env.example
 ├── frontend/
 │   ├── src/
-│   │   ├── components/          # layout (nav rail, topbar), ui primitives, icons
-│   │   ├── context/              # AuthContext, ToastContext
+│   │   ├── components/
+│   │   ├── context/
 │   │   ├── hooks/
-│   │   ├── pages/                # one file per route
-│   │   ├── routes/               # ProtectedRoute, RoleRoute guards
-│   │   ├── services/             # fetch wrapper + one file per resource
-│   │   ├── styles/               # tokens.css + global.css (no framework)
-│   │   ├── types/
-│   │   └── utils/
-│   ├── .env.example
-│   └── package.json
+│   │   ├── pages/
+│   │   ├── routes/
+│   │   ├── services/
+│   │   ├── styles/
+│   │   └── types/
+│   └── .env.example
 ├── postman/
-│   ├── FundsRoom.postman_collection.json
-│   └── FundsRoom.postman_environment.json
-├── .gitignore
 └── README.md
 ```
 
-## Database design
+---
 
-Eight models, all in `backend/prisma/schema.prisma`:
+## Database Design
 
-- **User** — `id, name, email (unique), passwordHash, role, isActive`.
-  Role is an enum: `ADMIN | SALES | WAREHOUSE | ACCOUNTS`.
-- **Customer** — CRM record. `type` (`RETAIL|WHOLESALE|DISTRIBUTOR`) and
-  `status` (`LEAD|ACTIVE|INACTIVE`) are enums. Indexed on status, type,
-  followUpDate and name for the list/search/filter views.
-- **CustomerFollowUp** — one-to-many off Customer, cascade-deletes with
-  the customer.
-- **Product** — `sku` is unique. `unitPrice` is `Decimal(12,2)` (not a
-  float, to avoid rounding drift on money). `stock`/`minStock` are ints.
-- **StockMovement** — `type` (`IN|OUT`), quantity, reason, optional
-  `challanId` link (set when the movement was caused by a challan
-  confirm/cancel rather than a manual adjustment), and who created it.
-- **Challan** — `challanNo` is unique. `status`
-  (`DRAFT|CONFIRMED|CANCELLED`), `totalQty`, `totalAmount`,
-  `confirmedAt`/`cancelledAt` timestamps.
-- **ChallanItem** — see [Product snapshot design](#product-snapshot-design)
-  below for why this doesn't just foreign-key straight to live product
-  data.
-- **Notification** — `type` enum, `title`, `message`, `isRead`, optional
-  `link` back into the SPA.
+Eight Prisma models:
 
-Foreign keys and `onDelete` behavior are explicit in the schema (e.g.
-`CustomerFollowUp` and `ChallanItem` cascade-delete with their parent;
-everything else uses the default restrict behavior so you can't silently
-orphan a stock movement or challan item).
+- User — name, email (unique), passwordHash, role (ADMIN, SALES,
+  WAREHOUSE, ACCOUNTS), isActive.
+- Customer — CRM record with type (RETAIL/WHOLESALE/DISTRIBUTOR) and
+  status (LEAD/ACTIVE/INACTIVE), indexed on status, type, followUpDate,
+  name.
+- CustomerFollowUp — one-to-many off Customer, cascade-deletes with it.
+- Product — unique SKU, unitPrice as Decimal(12,2) to avoid rounding
+  drift, stock/minStock as ints.
+- StockMovement — type (IN/OUT), quantity, reason, optional challanId
+  link, creator.
+- Challan — unique challanNo, status (DRAFT/CONFIRMED/CANCELLED),
+  totalQty, totalAmount, timestamps.
+- ChallanItem — snapshot fields (see below).
+- Notification — type, title, message, isRead, optional link.
+
+Foreign keys and onDelete behavior are explicit — cascade only where it
+makes sense (follow-ups, challan items), restrict everywhere else so
+nothing gets silently orphaned.
 
 ## Authentication & RBAC
 
-Login returns a JWT (`sub`, `role`, `email` in the payload, 8h expiry by
-default) which the frontend stores and sends as `Authorization: Bearer
-<token>`. Every protected route runs through two middlewares:
+Login returns a JWT (sub, role, email; 8h expiry by default), sent as
+`Authorization: Bearer <token>`. Every protected route runs through:
 
-1. `authenticate` — verifies the JWT, loads the user from the DB (so a
-   deactivated user is locked out immediately, not just when their token
-   expires), attaches `req.user`.
-2. `authorize(...roles)` — a simple allow-list check against
-   `req.user.role`. This runs on the backend for every write and most
-   read endpoints — the frontend also hides buttons/nav items the user
-   can't use, but that's a UX nicety, not the actual security boundary.
+1. `authenticate` — verifies the JWT and loads the user from the DB
+   (so a deactivated user is locked out immediately, not just when
+   their token expires).
+2. `authorize(...roles)` — an allow-list check against the user's role,
+   enforced on the backend for every write and most read endpoints.
+   The frontend also hides buttons the user can't use, but that's a UX
+   nicety, not the real security boundary.
 
-Role responsibilities as implemented:
+Role responsibilities:
+- Admin — full access everywhere, including user management.
+- Sales — full CRUD on customers (no delete), view-only products, full
+  challan lifecycle including confirm/cancel, no stock adjustments.
+- Warehouse — full product/stock CRUD, view-only challans, no customer
+  access.
+- Accounts — view-only across customers, products and challans.
 
-| Role | Customers/Follow-ups | Products | Stock adjustments | Challans | Users |
-|---|---|---|---|---|---|
-| **ADMIN** | full CRUD + delete | full CRUD + deactivate | yes | full CRUD + confirm/cancel | manage |
-| **SALES** | full CRUD (no delete) | view only | no | create/edit/confirm/cancel | no |
-| **WAREHOUSE** | no access | full CRUD (no deactivate) | yes | view only | no |
-| **ACCOUNTS** | view only | view only | no | view only | no |
+Dashboard and notifications are available to all roles, filtered by
+what each role's other endpoints already restrict.
 
-Dashboard and notifications are available to all authenticated roles;
-the data returned is the same shape for everyone, filtered only by what
-the role's other endpoints already restrict.
+## Challan Confirmation & Stock Transaction Logic
 
-## Challan confirmation & stock transaction logic
+This is the core business logic of the assignment.
 
-This is the part of the assignment that actually matters, so it's worth
-spelling out exactly what happens.
+Creating a challan (`POST /challans`) always creates it as DRAFT and
+never touches stock. Items/quantities can be freely edited while it's a
+draft (`PUT /challans/:id`) without affecting inventory.
 
-**Creating a challan** (`POST /challans`) always creates it as `DRAFT`
-and never touches stock. You can add/change items and quantities freely
-while it's a draft (`PUT /challans/:id`) — none of that affects
-inventory either.
-
-**Confirming a challan** (`POST /challans/:id/confirm`,
-`backend/src/services/challan.service.ts`) is where stock actually moves,
-and it happens inside a single Prisma interactive transaction:
+Confirming a challan (`POST /challans/:id/confirm`, in
+`challan.service.ts`) is where stock moves, inside one Prisma
+interactive transaction. For each item, the service runs:
 
 ```ts
-await prisma.$transaction(async (tx) => {
-  // 1. Re-load the challan + items inside the transaction, verify DRAFT
-  // 2. For every item:
-  const result = await tx.product.updateMany({
-    where: { id: item.productId, stock: { gte: item.quantity } },
-    data: { stock: { decrement: item.quantity } },
-  });
-  if (result.count === 0) {
-    throw ApiError.badRequest(`Insufficient stock for ${item.productName}...`);
-    //  ^ throwing here rolls back the ENTIRE transaction — any
-    //    decrements already applied to earlier items in the loop are
-    //    undone too. Nothing is left half-done.
-  }
-  // 3. create an OUT StockMovement linked to this challan for the item
-  // 4. after the loop: flip the challan to CONFIRMED, set confirmedAt
+const result = await tx.product.updateMany({
+  where: { id: item.productId, stock: { gte: item.quantity } },
+  data: { stock: { decrement: item.quantity } },
 });
+if (result.count === 0) {
+  throw ApiError.badRequest(`Insufficient stock for ${item.productName}...`);
+}
 ```
 
 Two things make this safe:
 
-- **The `WHERE stock >= quantity` guard on the `updateMany`** means the
-  stock check and the decrement happen as one atomic database operation,
-  not a separate `SELECT` followed by an `UPDATE`. Postgres takes a row
-  lock on the update, so if two requests tried to confirm challans for
-  the same product at the same time, the second one simply sees the
-  already-decremented stock when its own `updateMany` runs — no race
-  where both reads see enough stock before either writes.
-- **A thrown error inside `prisma.$transaction(async (tx) => ...)`
-  rolls back everything that transaction did**, including earlier
-  iterations of the item loop. So if item 3 of 5 doesn't have enough
-  stock, items 1 and 2's decrements are rolled back too. The challan
-  stays `DRAFT`, stock is untouched, and the caller gets a clear 400
-  with the product name and the shortfall.
+- The `WHERE stock >= quantity` guard on `updateMany` makes the check
+  and the decrement one atomic database operation, not a separate
+  SELECT then UPDATE. Postgres locks the row, so two simultaneous
+  confirms on the same product can't both see enough stock before
+  either writes.
+- Throwing inside `prisma.$transaction(async (tx) => ...)` rolls back
+  everything the transaction did, including earlier items in the loop.
+  If item 3 of 5 lacks stock, items 1 and 2's decrements are undone
+  too. The challan stays DRAFT, stock is untouched, and the caller gets
+  a 400 naming the product and the shortfall.
 
-**Cancelling a challan** (`POST /challans/:id/cancel`) behaves
-differently depending on where it's cancelling from:
-- Cancelling a `DRAFT` just flips the status — stock was never touched,
-  so there's nothing to reverse.
-- Cancelling a `CONFIRMED` challan restores the stock it had deducted,
-  creating matching `IN` stock movements (again inside one transaction),
-  and only then marks it `CANCELLED`. This models the realistic case of
-  "we confirmed this sale, customer cancelled, put the stock back."
+Cancelling a challan (`POST /challans/:id/cancel`):
+- From DRAFT — just flips the status, nothing to reverse.
+- From CONFIRMED — restores the deducted stock with matching IN stock
+  movements, inside one transaction, then marks it CANCELLED.
 
-Manual stock adjustments from the Products page
-(`POST /products/:id/stock`) go through the same "atomic guard + reject
-without side effects" pattern for `OUT` movements, just without the
-challan wrapper.
+Manual stock adjustments (`POST /products/:id/stock`) use the same
+atomic-guard pattern for OUT movements, without the challan wrapper.
 
-I verified all of this with a scripted end-to-end pass against a running
-instance (see the [manual testing](#local-installation) notes) —
-specifically: draft creation leaves stock untouched; confirm deducts
-exactly once per item; a confirm with insufficient stock returns 400 and
-leaves the database byte-for-byte unchanged (checked by re-reading stock
-and challan status after the failed call); and cancelling a confirmed
-multi-item challan restores every item's stock exactly.
+Verified with a scripted end-to-end pass: draft creation leaves stock
+untouched, confirm deducts exactly once per item, a confirm with
+insufficient stock returns 400 and leaves the database unchanged, and
+cancelling a confirmed multi-item challan restores every item's stock
+exactly.
 
-## Product snapshot design
+## Product Snapshot Design
 
-`ChallanItem` stores `productName`, `productSku`, `unitPrice` and
-`quantity` as plain columns, copied from the `Product` at the moment the
-item is added to the challan — it does **not** compute these by joining
-to the live `Product` row every time the challan is displayed.
+ChallanItem stores productName, productSku, unitPrice and quantity as
+plain columns, copied from the Product at the moment the item is added
+— not computed by joining to the live Product row on every display.
 
-Why: if a challan was created in January at ₹500/unit and the product's
-price changes to ₹650/unit in March, the January challan needs to keep
-showing ₹500. It's a record of what was actually sold, at what price, at
-that time — not a live view that would silently rewrite history every
-time someone edits the product catalog. The `productId` foreign key is
-still kept on `ChallanItem` so you can navigate back to the current
-product if you need to, but the display and total calculations always
-use the snapshot fields, never a fresh lookup.
+Why: if a challan was created in January at ₹500/unit and the price
+changes to ₹650/unit in March, the January challan should still show
+₹500. It's a record of what was actually sold, not a live view that
+silently rewrites history whenever the catalog changes. `productId` is
+still kept on ChallanItem for navigation back to the current product,
+but display and totals always use the snapshot fields.
 
-## API overview
+## API Overview
 
-All endpoints are under `/api`, all return
-`{ success: true, data, meta? }` on success or
-`{ success: false, message, errors? }` on failure, and all except
-`/auth/login` require a Bearer token.
+All endpoints are under `/api`. Success responses look like
+`{ success: true, data, meta? }`, failures like
+`{ success: false, message, errors? }`. Everything except
+`/auth/login` requires a Bearer token.
 
-| Resource | Endpoints |
-|---|---|
-| Auth | `POST /auth/login`, `GET /auth/me`, `POST /auth/change-password` |
-| Customers | `GET/POST /customers`, `GET/PUT/DELETE /customers/:id`, `POST /customers/:id/follow-ups`, `GET /customers/follow-ups/upcoming` |
-| Products | `GET/POST /products`, `GET/PUT/DELETE /products/:id`, `POST /products/:id/stock`, `GET /products/stock-movements`, `GET /products/categories` |
-| Challans | `GET/POST /challans`, `GET/PUT/DELETE /challans/:id`, `POST /challans/:id/confirm`, `POST /challans/:id/cancel` |
-| Dashboard | `GET /dashboard/summary` |
-| Notifications | `GET /notifications`, `GET /notifications/unread-count`, `POST /notifications/:id/read`, `POST /notifications/read-all` |
-| Users | `GET/POST /users`, `PUT /users/:id` (admin only) |
+- Auth — `POST /auth/login`, `GET /auth/me`, `POST /auth/change-password`
+- Customers — `GET/POST /customers`, `GET/PUT/DELETE /customers/:id`,
+  `POST /customers/:id/follow-ups`, `GET /customers/follow-ups/upcoming`
+- Products — `GET/POST /products`, `GET/PUT/DELETE /products/:id`,
+  `POST /products/:id/stock`, `GET /products/stock-movements`,
+  `GET /products/categories`
+- Challans — `GET/POST /challans`, `GET/PUT/DELETE /challans/:id`,
+  `POST /challans/:id/confirm`, `POST /challans/:id/cancel`
+- Dashboard — `GET /dashboard/summary`
+- Notifications — `GET /notifications`, `GET /notifications/unread-count`,
+  `POST /notifications/:id/read`, `POST /notifications/read-all`
+- Users — `GET/POST /users`, `PUT /users/:id` (admin only)
 
-List endpoints support `page`, `pageSize`, plus resource-specific filters
-(`search`, `status`, `type`, `category`, `lowStockOnly`, etc.) and return
-a `meta: { page, pageSize, total, totalPages }` block.
+List endpoints support `page`, `pageSize` and resource-specific filters
+(`search`, `status`, `type`, `category`, `lowStockOnly`, etc.), and
+return a `meta: { page, pageSize, total, totalPages }` block.
 
-Errors are centralized in `backend/src/middleware/errorHandler.ts`:
-Zod validation failures → 400 with an `errors` array, auth failures →
-401, RBAC failures → 403, missing resources → 404, unique-constraint
-violations → 409, everything unexpected → 500 with a generic message
-(the real error is logged server-side, not sent to the client).
+Errors are centralized: Zod failures → 400 with an errors array, auth
+failures → 401, RBAC failures → 403, missing resources → 404,
+unique-constraint violations → 409, everything unexpected → 500 with a
+generic message (the real error is logged server-side only).
 
-## Prerequisites
+---
 
-- Node.js 20+ and npm
-- PostgreSQL 14+ (a local install, Docker, or a hosted instance like
-  Neon — pick one)
-- Docker Desktop, only if you want to use the provided
-  `docker-compose.dev.yml` for local Postgres instead of installing it
-  natively
+## Local Setup
 
-## Environment variables
-
-**backend/.env** (copy from `backend/.env.example`):
-
-| Variable | Purpose | Example |
-|---|---|---|
-| `DATABASE_URL` | Postgres connection string | `postgresql://fundsroom:fundsroom@localhost:5544/fundsroom?schema=public` |
-| `JWT_SECRET` | Secret used to sign JWTs — use a long random value | `change-this-to-a-long-random-secret-in-production` |
-| `JWT_EXPIRES_IN` | Token lifetime | `8h` |
-| `PORT` | API port | `4000` |
-| `NODE_ENV` | `development` or `production` | `development` |
-| `FRONTEND_URL` | Allowed CORS origin(s), comma-separated | `http://localhost:5173` |
-
-**frontend/.env** (copy from `frontend/.env.example`):
-
-| Variable | Purpose | Example |
-|---|---|---|
-| `VITE_API_URL` | Base URL of the backend API | `http://localhost:4000/api` |
-
-Never commit real `.env` files — only the `.env.example` templates are
-tracked.
-
-## Local installation
+Prerequisites: Node.js 20+, npm, and PostgreSQL 14+ (local, Docker, or
+hosted like Neon).
 
 ```bash
-# 1. Clone / unzip, then install both apps
+git clone https://github.com/Anugill05/FundsRoom-Assignment.git
+cd FundsRoom-Assignment
+
 cd backend && npm install
 cd ../frontend && npm install
 
-# 2. Set up environment files
 cd ../backend && cp .env.example .env
 cd ../frontend && cp .env.example .env
 ```
 
-If you don't already have a Postgres instance, the fastest path is the
-bundled dev compose file (uses port 5544 so it won't clash with a
-Postgres you might already have running on 5432):
+If you don't have Postgres running, use the bundled dev compose file
+(port 5544, so it won't clash with a Postgres on 5432):
 
 ```bash
 cd backend
 docker compose -f docker-compose.dev.yml up -d
 ```
 
-This matches the `DATABASE_URL` already in `backend/.env.example`. If
-you're pointing at your own Postgres or Neon instead, just edit
-`DATABASE_URL` in `backend/.env` accordingly.
+This matches the `DATABASE_URL` in `backend/.env.example`. Point at
+your own Postgres or Neon instead by editing `DATABASE_URL` in
+`backend/.env`.
 
-## Database migrations & seed data
+## Environment Variables
+
+backend/.env:
+- `DATABASE_URL` — Postgres connection string
+- `JWT_SECRET` — long random secret used to sign JWTs
+- `JWT_EXPIRES_IN` — token lifetime, e.g. `8h`
+- `PORT` — API port, e.g. `4000`
+- `NODE_ENV` — `development` or `production`
+- `FRONTEND_URL` — allowed CORS origin(s), comma-separated
+
+frontend/.env:
+- `VITE_API_URL` — base URL of the backend API, e.g.
+  `http://localhost:4000/api`
+
+Never commit real `.env` files — only `.env.example` is tracked.
+
+## Database Migrations & Seed Data
 
 ```bash
 cd backend
-npx prisma generate        # generate the Prisma client
-npx prisma migrate deploy  # apply migrations (use `migrate dev` if you're
-                            # actively changing schema.prisma yourself)
-npm run prisma:seed        # populate demo data
+npx prisma generate
+npx prisma migrate deploy
+npm run prisma:seed
 ```
 
-The seed script creates:
-- One user per role (see [test credentials](#test-credentials) below)
-- 5 customers across all three types and all three statuses, with a
-  couple of follow-up notes
-- 8 products, several deliberately seeded at or below their minimum
-  stock so the low-stock UI has something to show
-- Opening stock `IN` movements for every product
-- Three example challans: one `DRAFT`, one `CONFIRMED` (with its stock
-  already deducted and an `OUT` movement recorded), one `CANCELLED`
-- Low-stock notifications for the warehouse and admin users
-
-The seed script is idempotent for users/products/customers (it looks
-up by unique fields before creating), so re-running it after the first
-time won't duplicate your core data, though it will skip re-creating
+The seed script creates one user per role, 5 customers across all
+types/statuses with follow-up notes, 8 products (some below minimum
+stock so the low-stock UI has data), opening stock movements for every
+product, and three example challans (draft, confirmed, cancelled). It's
+idempotent for users/products/customers, though it skips re-creating
 challans if any already exist.
 
-## Running the app
+## Running the App Locally
 
 ```bash
-# Terminal 1 - backend (http://localhost:4000)
-cd backend
-npm run dev
+# Terminal 1 — backend (http://localhost:4000)
+cd backend && npm run dev
 
-# Terminal 2 - frontend (http://localhost:5173)
-cd frontend
-npm run dev
+# Terminal 2 — frontend (http://localhost:5173)
+cd frontend && npm run dev
 ```
 
-Open `http://localhost:5173` and log in with any of the seeded accounts
-below.
+Log in at `http://localhost:5173` with any seeded account above.
 
-**Production builds** (verified locally before delivery):
+Production build check:
 
 ```bash
-cd backend && npm run build && npm start     # compiles to dist/, runs node dist/server.js
-cd frontend && npm run build && npm run preview  # compiles to dist/, serves it for a smoke check
+cd backend && npm run build && npm start
+cd frontend && npm run build && npm run preview
 ```
 
-## Test credentials
+---
 
-Password is the same for all four seeded accounts:
+## Deployment
 
-```
-Passw0rd!123
-```
+Deployed on free-tier hosting, as permitted by the brief (AWS was
+optional/bonus). Database on Neon, backend on Render, frontend on
+Vercel.
 
-| Role | Email |
-|---|---|
-| Admin | `admin@fundsroom.com` |
-| Sales | `sales@fundsroom.com` |
-| Warehouse | `warehouse@fundsroom.com` |
-| Accounts | `accounts@fundsroom.com` |
+**Database (Neon)** — created a project, used the pooled connection
+string, ran `npx prisma migrate deploy` once against it, then
+`npm run prisma:seed` for demo data.
 
-The login page also has one-click "fill demo credentials" buttons for
-each role so you don't have to type these out.
+**Backend (Render)** — Web Service, root directory `backend/`. Build
+command: `npm install && npx prisma generate && npm run build`. Start
+command: `npm start`. Env vars: `DATABASE_URL` (Neon), `JWT_SECRET`
+(fresh production secret), `JWT_EXPIRES_IN`, `PORT` (Render sets this),
+`NODE_ENV=production`, `FRONTEND_URL` (the Vercel URL — must match
+exactly, since CORS checks against it).
 
-## Deployment (Neon + Render + Vercel)
+**Frontend (Vercel)** — New Project, root directory `frontend/`.
+Framework preset Vite, build command `npm run build`, output directory
+`dist`. Env var: `VITE_API_URL` set to the Render URL plus `/api`.
 
-**1. Database — Neon**
-- Create a Neon project and copy the pooled connection string.
-- Run `npx prisma migrate deploy` against it once (from your machine or
-  a one-off Render job) before the API goes live, then run
-  `npm run prisma:seed` if you want the demo data in production too.
+The one thing that silently breaks CORS: `FRONTEND_URL` on Render not
+matching the real Vercel domain exactly (https://, no trailing slash).
 
-**2. Backend — Render**
-- New Web Service, root directory `backend/`.
-- Build command: `npm install && npx prisma generate && npm run build`
-- Start command: `npm start`
-- Environment variables: `DATABASE_URL` (from Neon), `JWT_SECRET` (a
-  freshly generated long random string — don't reuse the dev one),
-  `JWT_EXPIRES_IN`, `PORT` (Render sets this for you, but the app reads
-  `process.env.PORT` so it works either way), `NODE_ENV=production`,
-  `FRONTEND_URL` (your deployed Vercel URL, e.g.
-  `https://fundsroom.vercel.app` — this is what CORS checks against, so
-  it has to be exact).
-
-**3. Frontend — Vercel**
-- New Project, root directory `frontend/`.
-- Framework preset: Vite. Build command `npm run build`, output
-  directory `dist`.
-- Environment variable: `VITE_API_URL` set to your Render backend URL
-  plus `/api`, e.g. `https://fundsroom-api.onrender.com/api`.
-
-After both are live, double-check `FRONTEND_URL` on Render matches the
-real Vercel domain exactly (including `https://`, no trailing slash) —
-that's the one thing that silently breaks CORS if it's off.
-
-## Postman collection
+## Postman Collection
 
 Import both files from `postman/`:
 - `FundsRoom.postman_collection.json` — every endpoint, organized into
   folders (Auth, Customers, Products & Inventory, Challans, Dashboard,
   Notifications, Users).
 - `FundsRoom.postman_environment.json` — sets `baseUrl` to
-  `http://localhost:4000/api` and empty placeholders for `token`,
-  `customerId`, `productId`, `challanId`, `notificationId`.
+  `http://localhost:4000/api` (swap for the live Render URL to test the
+  deployed API), plus empty placeholders for `token`, `customerId`,
+  `productId`, `challanId`, `notificationId`.
 
-Run "Auth → Login as Admin" first — it has a test script that
-automatically writes the returned JWT into the `token` environment
-variable, and the collection's requests are all pre-configured to send
-it as a Bearer token. "Create Customer", "Create Product" and "Create
-Challan" similarly write their created IDs into the environment so the
-rest of the folder can chain off them without manual copy-pasting.
+Run "Auth → Login as Admin" first — its test script writes the JWT into
+the `token` variable automatically, and every other request sends it as
+a Bearer token. "Create Customer", "Create Product" and "Create
+Challan" similarly save their created IDs for the rest of the folder to
+chain off.
 
-## Assumptions & design decisions
+---
 
-- **Draft challans are deleted-and-recreated from the UI, not
-  edited in place.** The backend has a working `PUT /challans/:id` for
-  programmatic edits (and the Postman collection exercises it), but the
-  frontend intentionally only exposes create/confirm/cancel/delete —
-  the create screen already covers the "get the items right before
-  confirming" need, and I'd rather ship a smaller, fully-working surface
-  than a half-featured inline editor.
-- **Cancelling a confirmed challan restocks it.** The assignment brief
-  only explicitly required the confirm path to be transactional, but a
-  cancel that didn't reverse stock felt like it would leave the
-  inventory numbers meaningfully wrong, so it's implemented the same
-  way (transactional, with real `IN` movements) rather than left as a
-  pure status flip.
-- **Notifications are role-targeted, not broadcast to everyone.** Low
-  stock goes to Warehouse + Admin; challan confirm/cancel goes to Sales
-  + Warehouse + Accounts + Admin. Admin always gets a copy of every
-  notification type, on the theory that nothing operationally important
-  should be invisible to the admin account.
-- **No global search bar in the top nav.** Each list page (Customers,
-  Products, Challans) has its own working search against the real API.
-  A decorative top-bar search that didn't actually search anything felt
-  worse than not having one.
-- Money is stored as `Decimal(12,2)` in Postgres and serialized as a
-  string over the API (this is standard Prisma behavior for Decimal) —
-  the frontend converts with `Number(...)` before formatting, which is
-  fine at this scale but is worth knowing if you extend the money
-  handling.
+## Assumptions & Design Decisions
 
-## Known limitations
+- Draft challans are deleted-and-recreated from the UI rather than
+  edited in place. The backend has a working `PUT /challans/:id` (and
+  the Postman collection exercises it), but the frontend only exposes
+  create/confirm/cancel/delete — a smaller, fully-working surface felt
+  better than a half-featured inline editor.
+- Cancelling a confirmed challan restocks it. The brief only required
+  the confirm path to be transactional, but a cancel that didn't
+  reverse stock would leave inventory numbers wrong, so it's
+  implemented the same way — transactional, with real IN movements.
+- Notifications are role-targeted, not broadcast to everyone. Low stock
+  goes to Warehouse + Admin; challan events go to Sales + Warehouse +
+  Accounts + Admin. Admin always gets a copy of everything.
+- No global search bar in the top nav — each list page has its own
+  working search against the real API instead of a decorative one.
+- Money is stored as Decimal(12,2) and serialized as a string over the
+  API (standard Prisma behavior); the frontend converts with Number()
+  before formatting.
 
-- There's no automated test suite (Jest/Vitest) — verification for this
-  submission was done with a scripted end-to-end smoke test against a
-  running instance (covering RBAC, CRUD, and the challan/stock
-  transaction edge cases) plus manual/browser UI testing, not a
-  committed `__tests__` directory. Worth adding before this goes further
-  than a demo/assignment project.
-- `npm audit` flags a moderate-severity advisory in `esbuild`/Vite's dev
-  server (it allows a malicious website to proxy requests through the
-  dev server while it's running locally). It does not affect the
-  production build output or the deployed app — fixing it cleanly
-  requires a Vite 8 major upgrade, which felt like unnecessary risk this
-  close to delivery. Worth revisiting.
-- Notifications are polled (every 30s) rather than pushed, per the
-  assignment's explicit instruction to avoid WebSockets/Socket.IO. This
-  means there's up to a 30-second delay before the bell badge updates
-  after an event on someone else's session.
-- The challan number scheme (`CH-<year>-<count-of-challans-this-year +
-  1>`) has a documented fallback (timestamp suffix) for the extremely
-  unlikely case of two challans computing the same sequence number in
-  the same transaction window, but it hasn't been load-tested under
-  real concurrency.
+## Known Limitations
 
-## Possible future improvements
+- No automated test suite (Jest/Vitest) — verified with a scripted
+  end-to-end smoke test covering RBAC, CRUD and the challan/stock
+  transaction edge cases, plus manual UI testing, not a committed test
+  directory.
+- `npm audit` flags a moderate advisory in esbuild/Vite's dev server
+  (lets a malicious site proxy requests through it while running
+  locally). Doesn't affect the production build or deployed app;
+  fixing it needs a Vite 8 major upgrade.
+- Notifications are polled every 30s rather than pushed, per the
+  assignment's instruction to avoid WebSockets/Socket.IO — up to a
+  30-second delay before the bell badge updates.
+- The challan number scheme (`CH-<year>-<sequence>`) has a timestamp
+  fallback for the unlikely case of a collision, but hasn't been
+  load-tested under real concurrency.
+- The Render free-tier backend spins down when idle — expect a
+  30–50 second cold start on the first request after inactivity.
+
+## Possible Future Improvements
 
 - PDF export for challans (delivery note / invoice format)
-- A returns/credit-note flow, separate from "cancel", for partial
-  returns against a confirmed challan
-- Dockerfiles for the app itself (the current `docker-compose.dev.yml`
-  is just a convenience Postgres container for local development, not
-  an application container)
+- A returns/credit-note flow, separate from cancel, for partial returns
+  against a confirmed challan
+- Dockerfiles for the app itself (current compose file is just a
+  convenience Postgres container for local dev)
 - GitHub Actions for CI (typecheck + build on PR)
-- Basic automated tests (Vitest for the frontend, Jest/Supertest for the
-  backend API)
+- Automated tests — Vitest for the frontend, Jest/Supertest for the
+  backend
+
+---
+
+## Submission Checklist
+
+- GitHub repository link — https://github.com/Anugill05/FundsRoom-Assignment
+- Live frontend URL — https://funds-room-frontend1.vercel.app/
+- Live backend API URL — https://fundsroom-backend1.onrender.com
+- Test login credentials for all roles — see Test Credentials above
+- Postman collection / API documentation — `postman/` folder
+- README with setup & deployment instructions — this file
+- Architecture explanation — see Architecture section
+- Known limitations / incomplete parts — see Known Limitations section
