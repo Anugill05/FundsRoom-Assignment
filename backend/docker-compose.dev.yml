@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: fundsroom-postgres-dev
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: fundsroom
+      POSTGRES_PASSWORD: fundsroom
+      POSTGRES_DB: fundsroom
+    ports:
+      - "5544:5432"
+    volumes:
+      - fundsroom_pgdata:/var/lib/postgresql/data
+
+volumes:
+  fundsroom_pgdata:
